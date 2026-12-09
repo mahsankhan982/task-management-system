@@ -18,12 +18,13 @@ import {
 import { useCallback, useEffect, useMemo, useState, useRef, type DragEvent, type FormEvent } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { api, apiRequest } from "@/lib/api";
-import { creativeNavigationOptions } from "@/lib/creative-navigation";
+import { boardsInSection, creativeNavigationOptions } from "@/lib/creative-navigation";
 import { useRole } from "@/contexts/role-context";
 import { canMoveTask, canEditTaskDueDate, isTaskCreator } from "@/lib/permissions";
 import RealTaskModal from "@/components/tasks/real-task-modal";
 import EmployeeFilter from "@/components/boards/employee-filter";
 import BoardNavPanels from "@/components/boards/board-nav-panels";
+import styles from "./board-navigation.module.css";
 
 type Priority = "Critical" | "High" | "Medium" | "Low";
 
@@ -717,112 +718,91 @@ export default function BoardsPage() {
     ? activeCreativeOption.name
     : selectedBoard?.name ?? "Boards";
   const activeTaskId = selectedTaskId ?? requestedTask?.id;
+  const sectionBoards = boardsInSection(boards, selectedBoardId);
+  const inCreativeSection = creativeRoot !== undefined && creativeRoot.id === sectionBoards[0]?.id;
+  const sectionItems = [
+    ...sectionBoards.map(board => ({ key: `board:${board.id}`, name: board.name, boardId: board.id, listId: 0 })),
+    ...(inCreativeSection ? creativeOptions.filter(option => option.listId > 0) : []),
+  ];
 
   return (
     <div className="theme-page theme-compact-board flex h-[calc(100dvh-3.5rem)] flex-col overflow-hidden p-2.5 md:p-3">
       {moveNotice && <div role="status" className="board-move-notice fixed bottom-5 right-5 z-[110] rounded-xl border px-5 py-3 text-sm shadow-xl">{moveNotice}</div>}
-      <BoardNavPanels handleTaskLinks={false} boards={boards} selectedBoardId={selectedBoardId} onSelectBoard={selectBoard} />
+      <BoardNavPanels handleTaskLinks={false} boards={sectionBoards} selectedBoardId={selectedBoardId} onSelectBoard={selectBoard} />
       <div className="mx-auto flex min-h-0 w-full flex-1 flex-col max-w-none">
-        <div className="theme-board-heading mb-2 flex flex-col gap-2 rounded-2xl border border-white/10 bg-gradient-to-r from-[#071827] via-[#0E304A] to-[#184967] px-4 py-2 text-white shadow-2xl shadow-black/20 backdrop-blur-xl lg:flex-row lg:items-center lg:justify-between">
-          <div className="shrink-0">
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-[#E6C87D]">
-              Live Workspace
-            </p>
-            <h1 className="mt-1 text-xl font-bold text-white">
-              {selectedBoard ? (
-                <button
-                  type="button"
-                  aria-haspopup="dialog"
-                  aria-expanded={searchParams.get("switch") === "1"}
-                  onClick={openBoardSwitcher}
-                  className="inline-flex items-center gap-2 rounded text-left hover:text-violet-100 focus-visible:outline-2 focus-visible:outline-offset-2"
-                >
-                  {boardTitle}
-                  <ChevronDown size={16} aria-hidden="true" />
-                </button>
-              ) : boardTitle}
-            </h1>
-            <p className="mt-1 text-xs text-white/70">
-              {selectedBoard?.team_name ?? "No team"} · PostgreSQL data
-            </p>
+        <header className={styles.navigation}>
+          <div className={styles.mainRow}>
+            <div className={styles.identity}>
+              <div className="min-w-0">
+                <h1 className={styles.boardTitle}>
+                  {selectedBoard ? (
+                    <button
+                      type="button"
+                      aria-haspopup="dialog"
+                      aria-expanded={searchParams.get("switch") === "1"}
+                      onClick={openBoardSwitcher}
+                      className={styles.titleButton}
+                    >
+                      <span className="truncate">{boardTitle}</span>
+                      <ChevronDown size={15} aria-hidden="true" />
+                    </button>
+                  ) : boardTitle}
+                </h1>
+                {selectedBoard?.team_name && <p className={styles.teamName}>{selectedBoard.team_name}</p>}
+              </div>
+            </div>
+
+            {sectionItems.length > 0 && (
+              <nav aria-label={inCreativeSection ? "Creative workspaces" : "Section boards"} className={styles.boardTabs}>
+                {sectionItems.map((item) => (
+                  <button
+                    key={item.key}
+                    type="button"
+                    aria-pressed={item.boardId === selectedBoardId && item.listId === (isCreative ? requestedListId : 0)}
+                    onClick={() => selectBoard(item.boardId, item.listId)}
+                    title={item.name}
+                    className={styles.boardTab}
+                  >
+                    <span>{item.name}</span>
+                  </button>
+                ))}
+              </nav>
+            )}
+
+            {canManageBoards ? <div className={styles.actions}>
+              <button
+                type="button"
+                onClick={createBoard}
+                className={styles.actionButton}
+              >
+                <Plus size={15} />
+                New Board
+              </button>
+
+              {selectedBoard && !isPermanentBoard(selectedBoard) ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => editBoard(selectedBoard)}
+                    className={styles.actionButton}
+                  >
+                    <Pencil size={14} />
+                    Edit Board
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => void deleteBoard(selectedBoard)}
+                    className={`${styles.actionButton} ${styles.deleteButton}`}
+                  >
+                    <Trash2 size={14} /> Delete Board
+                  </button>
+
+                </>
+              ) : null}
+            </div> : null}
           </div>
-
-          {boards.length > 0 && (
-            <nav aria-label="Available boards" className="flex min-w-0 flex-1 items-center gap-2 overflow-x-auto p-1">
-              {boards.filter(board => !creativeOptions.some(option => option.listId === 0 && option.boardId === board.id)).map((board) => (
-                <button
-                  key={board.id}
-                  type="button"
-                  aria-pressed={board.id === selectedBoardId || (isCreative && board.id === creativeRoot?.id)}
-                  onClick={() => selectBoard(board.id)}
-                  className={`shrink-0 whitespace-nowrap rounded-md px-3 py-2 text-xs font-semibold transition focus-visible:outline-2 focus-visible:outline-offset-2 ${
-                    board.id === selectedBoardId || (isCreative && board.id === creativeRoot?.id)
-                      ? "bg-[#E9D399] text-[#082034] shadow-lg"
-                      : "bg-white/15 text-white hover:bg-white/25"
-                  }`}
-                >
-                  {board.name}
-                </button>
-              ))}
-            </nav>
-          )}
-
-          {canManageBoards ? <div className="flex shrink-0 flex-wrap gap-2">
-            <button
-              type="button"
-              onClick={createBoard}
-              className="flex items-center gap-2 rounded-md bg-white/15 px-3 py-2 text-xs font-semibold text-white transition hover:bg-white/25"
-            >
-              <Plus size={15} />
-              New Board
-            </button>
-
-            {selectedBoard && !isPermanentBoard(selectedBoard) ? (
-              <>
-                <button
-                  type="button"
-                  onClick={() => editBoard(selectedBoard)}
-                  className="flex items-center gap-2 rounded-md bg-white/15 px-3 py-2 text-xs font-semibold text-white transition hover:bg-white/25"
-                >
-                  <Pencil size={14} />
-                  Edit Board
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => void deleteBoard(selectedBoard)}
-                  className="flex items-center gap-2 rounded-md bg-red-500/80 px-3 py-2 text-xs font-semibold text-white transition hover:bg-red-500"
-                >
-                  <Trash2 size={14} /> Delete Board
-                </button>
-
-              </>
-            ) : null}
-          </div> : null}
-        </div>
-
-        {creativeOptions.length > 0 && (
-          <div className="theme-board-heading mb-2 flex min-w-0 flex-wrap items-center gap-x-3 rounded-xl border border-white/10 bg-[#10283b] px-3 sm:flex-nowrap">
-            <span className="shrink-0 text-xs font-semibold">Creative Workspaces</span>
-            <nav aria-label="Creative workspaces" className="flex min-w-0 grow basis-full gap-2 overflow-x-auto p-1 sm:basis-auto">
-              {creativeOptions.map((option) => (
-                <button
-                  key={option.key}
-                  type="button"
-                  aria-pressed={activeCreativeOption?.key === option.key}
-                  onClick={() => selectBoard(option.boardId, option.listId)}
-                  className={`shrink-0 whitespace-nowrap rounded-lg border border-white/15 px-3 py-2 text-xs font-semibold transition focus-visible:outline-2 focus-visible:outline-offset-2 ${
-                    activeCreativeOption?.key === option.key
-                      ? "bg-[#E9D399] text-[#082034]"
-                      : "bg-white/10 hover:bg-white/20"
-                  }`}
-                >
-                  {option.name}
-                </button>
-              ))}
-            </nav>
-          </div>
-        )}
+        </header>
 
         {error ? (
           error.includes("Team Members cannot perform this action") ? (
