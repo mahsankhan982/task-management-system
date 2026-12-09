@@ -112,9 +112,11 @@ export default function DashboardPage() {
           try { const result = await api.workflow() as {data: typeof creativeStages}; setCreativeStages(result.data ?? []); }
           catch { setCreativeError(true); }
         }
-        setCreativeLoading(false);
       } catch {
         setBoards([]);
+        setCreativeError(true);
+      } finally {
+        setCreativeLoading(false);
       }
     });
   }, []);

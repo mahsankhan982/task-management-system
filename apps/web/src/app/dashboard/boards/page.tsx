@@ -18,6 +18,7 @@ import {
 import { useCallback, useEffect, useMemo, useState, useRef, type DragEvent, type FormEvent } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { api, apiRequest } from "@/lib/api";
+import { creativeNavigationOptions } from "@/lib/creative-navigation";
 import { useRole } from "@/contexts/role-context";
 import { canMoveTask, canEditTaskDueDate, isTaskCreator } from "@/lib/permissions";
 import RealTaskModal from "@/components/tasks/real-task-modal";
@@ -49,6 +50,7 @@ type WorkflowStage = {
   board_id?: number;
   created_by?: number | null;
   is_system?: boolean;
+  is_archived?: boolean;
 };
 
 type Task = {
@@ -154,7 +156,7 @@ export default function BoardsPage() {
   const [teams, setTeams] = useState<Team[]>([]);
   const [workflow, setWorkflow] = useState<WorkflowStage[]>([]);
   const [tasks, setTasks] = useState<Task[]>([]);
-  const [selectedBoardId, setSelectedBoardId] = useState<number | null>(null);
+  const [lastBoardId, setSelectedBoardId] = useState<number | null>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const [query, setQuery] = useState("");
   const [assigneeFilter, setAssigneeFilter] = useState<number[]>([]);
@@ -190,6 +192,12 @@ export default function BoardsPage() {
   useEffect(() => { if (!moveNotice) return; const timer = window.setTimeout(() => setMoveNotice(""), 4000); return () => window.clearTimeout(timer); }, [moveNotice]);
   const [selectedTaskId, setSelectedTaskId] = useState<number | null>(null);
   const [selectedTaskInitialEdit, setSelectedTaskInitialEdit] = useState(false);
+  const requestedTask = requestedTaskId > 0 ? tasks.find((task) => task.id === requestedTaskId) : undefined;
+  const selectedBoardId = boards.find((board) => board.id === requestedTask?.board_id)?.id
+    ?? boards.find((board) => board.id === requestedBoardId)?.id
+    ?? boards.find((board) => board.id === lastBoardId)?.id
+    ?? boards[0]?.id
+    ?? null;
 
   function closeTaskModal() {
     setSelectedTaskInitialEdit(false);
@@ -210,7 +218,7 @@ export default function BoardsPage() {
         api.boards(),
         api.tasks(),
         api.workflow(),
-        api.teams(),
+        canManageBoards ? api.teams() : Promise.resolve({ data: [] }),
       ])) as [
         { success: boolean; data: Board[] },
         { success: boolean; data: Task[] },
@@ -260,43 +268,6 @@ export default function BoardsPage() {
       setTasks(nextTasks);
       setWorkflow(nextWorkflow);
 
-      const requestedTask =
-        Number.isFinite(requestedTaskId) && requestedTaskId > 0
-          ? nextTasks.find((task) => Number(task.id) === requestedTaskId)
-          : undefined;
-
-      setSelectedBoardId((current) => {
-        if (
-          requestedTask &&
-          nextBoards.some(
-            (board) => Number(board.id) === Number(requestedTask.board_id),
-          )
-        ) {
-          return Number(requestedTask.board_id);
-        }
-
-        if (
-          Number.isFinite(requestedBoardId) &&
-          requestedBoardId > 0 &&
-          nextBoards.some((board) => Number(board.id) === requestedBoardId)
-        ) {
-          return requestedBoardId;
-        }
-
-        if (current && nextBoards.some((board) => Number(board.id) === Number(current))) {
-          return Number(current);
-        }
-
-        return nextBoards[0]?.id ?? null;
-      });
-
-      if(requestedTask?.creative_list_id&&Number(requestedTask.creative_list_id)!==requestedListId){
-        router.replace('/dashboard/boards?boardId='+requestedTask.board_id+'&creativeListId='+requestedTask.creative_list_id+'&task='+requestedTask.id,{scroll:false});
-      }
-      if (requestedTask) {
-        setSelectedTaskInitialEdit(false);
-        setSelectedTaskId(Number(requestedTask.id));
-      }
     } catch (err) {
       if (request === loadRequest.current) {
         setError(err instanceof Error ? err.message : "Unable to load board data");
@@ -304,34 +275,41 @@ export default function BoardsPage() {
     } finally {
       if (request === loadRequest.current) setLoading(false);
     }
-  }, [requestedBoardId, requestedTaskId, requestedListId, router]);
+  }, [canManageBoards]);
 
   useEffect(() => {
-    void Promise.resolve().then(() => loadData());
+    void Promise.resolve().then(loadData);
   }, [loadData]);
+
+  const previousRequestedTaskId = useRef(requestedTaskId);
+  useEffect(() => {
+    if (requestedTaskId > 0 && previousRequestedTaskId.current !== requestedTaskId) void loadData();
+    previousRequestedTaskId.current = requestedTaskId;
+  }, [requestedTaskId, loadData]);
+
+  useEffect(() => {
+    if (!requestedTask) return;
+    const listId = Number(requestedTask.creative_list_id ?? 0);
+    if (listId > 0 && listId !== requestedListId) {
+      const params = new URLSearchParams(window.location.search);
+      params.set("boardId", String(requestedTask.board_id));
+      params.set("creativeListId", String(listId));
+      window.history.replaceState(null, "", `?${params}`);
+    }
+  }, [requestedTask, requestedListId]);
 
   const selectedBoard = boards.find((board) => board.id === selectedBoardId);
   const creativeRoot=boards.find(board=>!board.parent_board_id&&['creative','creative board'].includes(board.name.trim().toLowerCase()));
   const isCreative=Boolean(creativeRoot&&(selectedBoardId===creativeRoot.id||Number(selectedBoard?.parent_board_id)===creativeRoot.id));
   const coreNames=new Set(['To Do','In Progress','Waiting for Review','Review','Waiting for Lead','For Posting','Completed']);
-  const creativeBoards=creativeRoot?boards.filter(board=>Number(board.parent_board_id)===creativeRoot.id):[];
-  const creativeLists=creativeRoot?workflow.filter(stage=>!stage.is_system&&!coreNames.has(stage.name)&&(Number(stage.board_id)===creativeRoot.id||creativeBoards.some(board=>board.id===Number(stage.board_id)))):[];
-  const creativeOptions=creativeRoot?[
-    ...creativeBoards.map(board=>({key:'board:'+board.id,name:board.name,boardId:board.id,listId:0})),
-    ...creativeLists.map(stage=>({key:'list:'+stage.id,name:Number(stage.board_id)===creativeRoot.id?stage.name:(boards.find(board=>board.id===Number(stage.board_id))?.name+' / '+stage.name),boardId:Number(stage.board_id),listId:stage.id})),
-    {key:'board:'+creativeRoot.id,name:'Creative Main Board',boardId:creativeRoot.id,listId:0},
-  ]:[];
+  const creativeOptions = useMemo(() => creativeNavigationOptions(boards, workflow), [boards, workflow]);
   const activeCreativeOption=creativeOptions.find(option=>option.boardId===selectedBoardId&&option.listId===requestedListId);
   const isCreativeSubBoard=isCreative&&(selectedBoardId!==creativeRoot?.id||requestedListId>0);
-  const selectedCreativeList=creativeLists.find(stage=>stage.id===requestedListId);
+  const selectedCreativeList = activeCreativeOption?.listId
+    ? workflow.find(stage => stage.id === activeCreativeOption.listId)
+    : undefined;
 
-  function openCreativeOption(option?: typeof creativeOptions[number]) {
-    if(!creativeRoot)return;
-    setShowCreate(false);setCreateStageId(null);setDraggedTaskId(null);setDropStageId(null);setSelectedTaskId(null);
-    setSelectedBoardId(option?.boardId??creativeRoot.id);
-    router.push('/dashboard/boards?boardId='+(option?.boardId??creativeRoot.id)+(option?.listId?'&creativeListId='+option.listId:option?.boardId===creativeRoot.id?'&view=workflow':''),{scroll:false});
-  }
-  function selectBoard(boardId: number) {
+  function selectBoard(boardId: number, listId = 0) {
     setShowCreate(false);
     setCreateStageId(null);
     setDraggedTaskId(null);
@@ -339,7 +317,9 @@ export default function BoardsPage() {
     setSelectedTaskInitialEdit(false);
     setSelectedTaskId(null);
     setSelectedBoardId(boardId);
-    router.push(`/dashboard/boards?boardId=${boardId}&view=board`, { scroll: false });
+    const params = new URLSearchParams({ boardId: String(boardId), view: "board" });
+    if (listId) params.set("creativeListId", String(listId));
+    window.history.pushState(null, "", `?${params}`);
   }
 
   function openBoardSwitcher() {
@@ -679,7 +659,10 @@ export default function BoardsPage() {
         }),
       });
       await loadData();
-      if(isCreative&&creativeRoot&&result.data?.id){openCreativeOption({key:'list:'+result.data.id,name:result.data.name,boardId:creativeRoot.id,listId:Number(result.data.id)});return;}
+      if (isCreative && creativeRoot && result.data?.id) {
+        selectBoard(creativeRoot.id, Number(result.data.id));
+        return;
+      }
       // Wait for the refreshed columns to render, then reveal the new list.
       window.requestAnimationFrame(() => {
         const container = scrollContainerRef.current;
@@ -731,8 +714,9 @@ export default function BoardsPage() {
   }
 
   const boardTitle = isCreativeSubBoard && activeCreativeOption
-    ? `${activeCreativeOption.name} Board`
+    ? activeCreativeOption.name
     : selectedBoard?.name ?? "Boards";
+  const activeTaskId = selectedTaskId ?? requestedTask?.id;
 
   return (
     <div className="theme-page theme-compact-board flex h-[calc(100dvh-3.5rem)] flex-col overflow-hidden p-2.5 md:p-3">
@@ -765,14 +749,14 @@ export default function BoardsPage() {
 
           {boards.length > 0 && (
             <nav aria-label="Available boards" className="flex min-w-0 flex-1 items-center gap-2 overflow-x-auto p-1">
-              {boards.map((board) => (
+              {boards.filter(board => !creativeOptions.some(option => option.listId === 0 && option.boardId === board.id)).map((board) => (
                 <button
                   key={board.id}
                   type="button"
-                  aria-pressed={board.id === selectedBoardId}
+                  aria-pressed={board.id === selectedBoardId || (isCreative && board.id === creativeRoot?.id)}
                   onClick={() => selectBoard(board.id)}
                   className={`shrink-0 whitespace-nowrap rounded-md px-3 py-2 text-xs font-semibold transition focus-visible:outline-2 focus-visible:outline-offset-2 ${
-                    board.id === selectedBoardId
+                    board.id === selectedBoardId || (isCreative && board.id === creativeRoot?.id)
                       ? "bg-[#E9D399] text-[#082034] shadow-lg"
                       : "bg-white/15 text-white hover:bg-white/25"
                   }`}
@@ -817,6 +801,28 @@ export default function BoardsPage() {
           </div> : null}
         </div>
 
+        {creativeOptions.length > 0 && (
+          <div className="theme-board-heading mb-2 flex min-w-0 flex-wrap items-center gap-x-3 rounded-xl border border-white/10 bg-[#10283b] px-3 sm:flex-nowrap">
+            <span className="shrink-0 text-xs font-semibold">Creative Workspaces</span>
+            <nav aria-label="Creative workspaces" className="flex min-w-0 grow basis-full gap-2 overflow-x-auto p-1 sm:basis-auto">
+              {creativeOptions.map((option) => (
+                <button
+                  key={option.key}
+                  type="button"
+                  aria-pressed={activeCreativeOption?.key === option.key}
+                  onClick={() => selectBoard(option.boardId, option.listId)}
+                  className={`shrink-0 whitespace-nowrap rounded-lg border border-white/15 px-3 py-2 text-xs font-semibold transition focus-visible:outline-2 focus-visible:outline-offset-2 ${
+                    activeCreativeOption?.key === option.key
+                      ? "bg-[#E9D399] text-[#082034]"
+                      : "bg-white/10 hover:bg-white/20"
+                  }`}
+                >
+                  {option.name}
+                </button>
+              ))}
+            </nav>
+          </div>
+        )}
 
         {error ? (
           error.includes("Team Members cannot perform this action") ? (
@@ -1075,9 +1081,9 @@ export default function BoardsPage() {
           </div>
         )}
 
-        {selectedTaskId ? (
+        {activeTaskId ? (
           <RealTaskModal
-            taskId={selectedTaskId}
+            taskId={activeTaskId}
             initialEditMode={selectedTaskInitialEdit}
             onClose={closeTaskModal}
             onChanged={loadData}
