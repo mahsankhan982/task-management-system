@@ -6,6 +6,7 @@ import {
   Loader2,
   CalendarDays,
   CheckCircle2,
+  ChevronDown,
   CircleDot,
   Clock3,
   MessageSquare,
@@ -14,7 +15,7 @@ import {
   Search,
   Trash2,
 } from "lucide-react";
-import { useEffect, useMemo, useState, useRef, type DragEvent, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useState, useRef, type DragEvent, type FormEvent } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { api, apiRequest } from "@/lib/api";
 import { useRole } from "@/contexts/role-context";
@@ -201,7 +202,9 @@ export default function BoardsPage() {
     window.history.replaceState({}, "", `${url.pathname}${url.search}${url.hash}`);
   }
 
-  async function loadData() {
+  const loadRequest = useRef(0);
+  const loadData = useCallback(async () => {
+    const request = ++loadRequest.current;
     try {
       const [boardsResponse, tasksResponse, workflowResponse, teamsResponse] = (await Promise.all([
         api.boards(),
@@ -214,6 +217,8 @@ export default function BoardsPage() {
         { success: boolean; data: WorkflowStage[] },
         { success: boolean; data: Team[] },
       ];
+
+      if (request !== loadRequest.current) return;
 
       const nextBoards = (boardsResponse.data ?? []).map((board) => ({
         ...board,
@@ -293,15 +298,17 @@ export default function BoardsPage() {
         setSelectedTaskId(Number(requestedTask.id));
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Unable to load board data");
+      if (request === loadRequest.current) {
+        setError(err instanceof Error ? err.message : "Unable to load board data");
+      }
     } finally {
-      setLoading(false);
+      if (request === loadRequest.current) setLoading(false);
     }
-  }
+  }, [requestedBoardId, requestedTaskId, requestedListId, router]);
 
   useEffect(() => {
     void Promise.resolve().then(() => loadData());
-  }, [requestedBoardId, requestedTaskId, requestedListId]);
+  }, [loadData]);
 
   const selectedBoard = boards.find((board) => board.id === selectedBoardId);
   const creativeRoot=boards.find(board=>!board.parent_board_id&&['creative','creative board'].includes(board.name.trim().toLowerCase()));
@@ -324,12 +331,21 @@ export default function BoardsPage() {
     setSelectedBoardId(option?.boardId??creativeRoot.id);
     router.push('/dashboard/boards?boardId='+(option?.boardId??creativeRoot.id)+(option?.listId?'&creativeListId='+option.listId:option?.boardId===creativeRoot.id?'&view=workflow':''),{scroll:false});
   }
-  function selectBoard(boardId:number){
-    const target=boards.find(board=>board.id===boardId);
-    if(isCreative||target?.id===creativeRoot?.id||Number(target?.parent_board_id)===creativeRoot?.id){
-      setShowCreate(false);setCreateStageId(null);setDraggedTaskId(null);setSelectedBoardId(boardId);
-      router.push('/dashboard/boards?boardId='+boardId,{scroll:false});
-    }else setSelectedBoardId(boardId);
+  function selectBoard(boardId: number) {
+    setShowCreate(false);
+    setCreateStageId(null);
+    setDraggedTaskId(null);
+    setDropStageId(null);
+    setSelectedTaskInitialEdit(false);
+    setSelectedTaskId(null);
+    setSelectedBoardId(boardId);
+    router.push(`/dashboard/boards?boardId=${boardId}&view=board`, { scroll: false });
+  }
+
+  function openBoardSwitcher() {
+    const params = new URLSearchParams(searchParams.toString());
+    params.set("switch", "1");
+    router.push(`/dashboard/boards?${params}`, { scroll: false });
   }
 
   const boardWorkflow = useMemo(
@@ -604,7 +620,7 @@ export default function BoardsPage() {
       })) as { data: Board };
 
       await loadData();
-      if (result.data?.id) setSelectedBoardId(Number(result.data.id));
+      if (result.data?.id) selectBoard(Number(result.data.id));
     } catch (err) {
       setError(err instanceof Error ? err.message : "Unable to create board");
     }
@@ -714,37 +730,70 @@ export default function BoardsPage() {
     return <div className="p-8 text-sm text-slate-500">Loading board...</div>;
   }
 
+  const boardTitle = isCreativeSubBoard && activeCreativeOption
+    ? `${activeCreativeOption.name} Board`
+    : selectedBoard?.name ?? "Boards";
+
   return (
     <div className="theme-page theme-compact-board flex h-[calc(100dvh-3.5rem)] flex-col overflow-hidden p-2.5 md:p-3">
       {moveNotice && <div role="status" className="board-move-notice fixed bottom-5 right-5 z-[110] rounded-xl border px-5 py-3 text-sm shadow-xl">{moveNotice}</div>}
       <BoardNavPanels handleTaskLinks={false} boards={boards} selectedBoardId={selectedBoardId} onSelectBoard={selectBoard} />
       <div className="mx-auto flex min-h-0 w-full flex-1 flex-col max-w-none">
         <div className="theme-board-heading mb-2 flex flex-col gap-2 rounded-2xl border border-white/10 bg-gradient-to-r from-[#071827] via-[#0E304A] to-[#184967] px-4 py-2 text-white shadow-2xl shadow-black/20 backdrop-blur-xl lg:flex-row lg:items-center lg:justify-between">
-          <div>
+          <div className="shrink-0">
             <p className="text-[11px] font-semibold uppercase tracking-wider text-[#E6C87D]">
               Live Workspace
             </p>
             <h1 className="mt-1 text-xl font-bold text-white">
-              {isCreativeSubBoard ? activeCreativeOption?.name + ' Board' : selectedBoard?.name ?? "Boards"}
+              {selectedBoard ? (
+                <button
+                  type="button"
+                  aria-haspopup="dialog"
+                  aria-expanded={searchParams.get("switch") === "1"}
+                  onClick={openBoardSwitcher}
+                  className="inline-flex items-center gap-2 rounded text-left hover:text-violet-100 focus-visible:outline-2 focus-visible:outline-offset-2"
+                >
+                  {boardTitle}
+                  <ChevronDown size={16} aria-hidden="true" />
+                </button>
+              ) : boardTitle}
             </h1>
             <p className="mt-1 text-xs text-white/70">
               {selectedBoard?.team_name ?? "No team"} · PostgreSQL data
             </p>
           </div>
 
-          {canManageBoards ? <div className="flex flex-wrap gap-2">
-            {canManageBoards ? (
-              <button
-                type="button"
-                onClick={createBoard}
-                className="flex items-center gap-2 rounded-md bg-white/15 px-3 py-2 text-xs font-semibold text-white transition hover:bg-white/25"
-              >
-                <Plus size={15} />
-                New Board
-              </button>
-            ) : null}
+          {boards.length > 0 && (
+            <nav aria-label="Available boards" className="flex min-w-0 flex-1 items-center gap-2 overflow-x-auto p-1">
+              {boards.map((board) => (
+                <button
+                  key={board.id}
+                  type="button"
+                  aria-pressed={board.id === selectedBoardId}
+                  onClick={() => selectBoard(board.id)}
+                  className={`shrink-0 whitespace-nowrap rounded-md px-3 py-2 text-xs font-semibold transition focus-visible:outline-2 focus-visible:outline-offset-2 ${
+                    board.id === selectedBoardId
+                      ? "bg-[#E9D399] text-[#082034] shadow-lg"
+                      : "bg-white/15 text-white hover:bg-white/25"
+                  }`}
+                >
+                  {board.name}
+                </button>
+              ))}
+            </nav>
+          )}
 
-            {selectedBoard && canManageBoards && !isPermanentBoard(selectedBoard) ? (
+          {canManageBoards ? <div className="flex shrink-0 flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={createBoard}
+              className="flex items-center gap-2 rounded-md bg-white/15 px-3 py-2 text-xs font-semibold text-white transition hover:bg-white/25"
+            >
+              <Plus size={15} />
+              New Board
+            </button>
+
+            {selectedBoard && !isPermanentBoard(selectedBoard) ? (
               <>
                 <button
                   type="button"

@@ -305,7 +305,13 @@ export default function BoardNavPanels({
   }, [myTasks]);
 
   function closePanel() {
-    router.push("/dashboard/boards?view=board");
+    const params = new URLSearchParams(searchParams.toString());
+    params.delete("switch");
+    params.set("view", "board");
+    if (!params.has("boardId") && selectedBoardId !== null) {
+      params.set("boardId", String(selectedBoardId));
+    }
+    router.push(`/dashboard/boards?${params}`, { scroll: false });
   }
 
   function openTask(taskId: number) {
@@ -441,10 +447,10 @@ export default function BoardNavPanels({
 
       {switchOpen ? (
         <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/45 p-4">
-          <div className="w-full max-w-md rounded-2xl bg-white p-5 shadow-2xl">
+          <div role="dialog" aria-labelledby="switch-boards-heading" className="w-full max-w-md rounded-2xl bg-white p-5 shadow-2xl">
             <div className="flex items-center justify-between">
               <div>
-                <h2 className="text-lg font-semibold text-slate-900">
+                <h2 id="switch-boards-heading" className="text-lg font-semibold text-slate-900">
                   Switch boards
                 </h2>
 
@@ -455,6 +461,7 @@ export default function BoardNavPanels({
 
               <button
                 type="button"
+                aria-label="Close board switcher"
                 onClick={closePanel}
                 className="rounded-lg p-2 hover:bg-slate-100"
               >
@@ -483,10 +490,7 @@ export default function BoardNavPanels({
                   <button
                     key={board.id}
                     type="button"
-                    onClick={() => {
-                      onSelectBoard(board.id);
-                      router.push("/dashboard/boards?view=board");
-                    }}
+                    onClick={() => onSelectBoard(board.id)}
                     className={`w-full rounded-xl border p-3 text-left transition hover:border-[#0c66e4] ${
                       board.id === selectedBoardId
                         ? "border-[#0c66e4] bg-blue-50"
