@@ -17,14 +17,18 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState, useRef, type DragEvent, type FormEvent } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
+import dynamic from "next/dynamic";
 import { api, apiRequest } from "@/lib/api";
 import { boardsInSection, creativeNavigationOptions } from "@/lib/creative-navigation";
 import { useRole } from "@/contexts/role-context";
 import { canMoveTask, canEditTaskDueDate, isTaskCreator } from "@/lib/permissions";
-import RealTaskModal from "@/components/tasks/real-task-modal";
 import EmployeeFilter from "@/components/boards/employee-filter";
 import BoardNavPanels from "@/components/boards/board-nav-panels";
 import styles from "./board-navigation.module.css";
+
+const RealTaskModal = dynamic(() => import("@/components/tasks/real-task-modal"), {
+  loading: () => <div role="status" className="theme-glass fixed right-5 top-20 z-[160] rounded-xl border p-4 text-sm text-[var(--theme-text)]">Opening task…</div>,
+});
 
 type Priority = "Critical" | "High" | "Medium" | "Low";
 
@@ -154,7 +158,6 @@ export default function BoardsPage() {
   const { permissions, role, user } = useRole();
   const canManageBoards = ["Manager", "Admin", "Coordinator", "Team Lead"].includes(role);
   const [boards, setBoards] = useState<Board[]>([]);
-  const [teams, setTeams] = useState<Team[]>([]);
   const [workflow, setWorkflow] = useState<WorkflowStage[]>([]);
   const [tasks, setTasks] = useState<Task[]>([]);
   const [lastBoardId, setSelectedBoardId] = useState<number | null>(null);
@@ -213,73 +216,55 @@ export default function BoardsPage() {
 
   const loadRequest = useRef(0);
   const [tasksFetchedAt, setTasksFetchedAt] = useState(0);
+  const [tasksLoading, setTasksLoading] = useState(true);
+  const [tasksError, setTasksError] = useState("");
   const loadData = useCallback(async () => {
     const request = ++loadRequest.current;
     const fetchedAt = Date.now();
-    try {
-      const [boardsResponse, tasksResponse, workflowResponse, teamsResponse] = (await Promise.all([
-        api.boards(),
-        api.tasks(),
-        api.workflow(),
-        canManageBoards ? api.teams() : Promise.resolve({ data: [] }),
-      ])) as [
-        { success: boolean; data: Board[] },
-        { success: boolean; data: Task[] },
-        { success: boolean; data: WorkflowStage[] },
-        { success: boolean; data: Team[] },
-      ];
+    setError("");
+    setTasksError("");
+    setTasksLoading(true);
 
+    const layout = Promise.all([
+      api.boards() as Promise<{ data: Board[] }>,
+      api.workflow() as Promise<{ data: WorkflowStage[] }>,
+    ]).then(([boardsResponse, workflowResponse]) => {
       if (request !== loadRequest.current) return;
-
-      const nextBoards = (boardsResponse.data ?? []).map((board) => ({
+      setBoards((boardsResponse.data ?? []).map(board => ({
         ...board,
         id: Number(board.id),
         team_id: board.team_id === null ? null : Number(board.team_id),
-      }));
+      })));
+      setWorkflow((workflowResponse.data ?? []).map(stage => ({
+        ...stage,
+        id: Number(stage.id),
+        board_id: stage.board_id === undefined ? undefined : Number(stage.board_id),
+        position: Number(stage.position),
+      })).sort((a, b) => a.position - b.position));
+    }).catch(err => {
+      if (request === loadRequest.current) setError(err instanceof Error ? err.message : "Unable to load board data");
+    }).finally(() => {
+      if (request === loadRequest.current) setLoading(false);
+    });
 
-      const nextTeams = (teamsResponse.data ?? []).map((team) => ({
-        ...team,
-        id: Number(team.id),
-      }));
-
-      const nextTasks = (tasksResponse.data ?? []).map((task) => ({
+    const taskList = (api.tasks() as Promise<{ data: Task[] }>).then(response => {
+      if (request !== loadRequest.current) return;
+      setTasks((response.data ?? []).map(task => ({
         ...task,
         id: Number(task.id),
         board_id: Number(task.board_id),
         stage_id: Number(task.stage_id),
-        created_by: task.created_by === null || task.created_by === undefined
-          ? null
-          : Number(task.created_by),
-      }));
-
-      const nextWorkflow = (workflowResponse.data ?? [])
-        .map((stage) => ({
-          ...stage,
-          id: Number(stage.id),
-          board_id:
-            stage.board_id === undefined
-              ? undefined
-              : Number(stage.board_id),
-          position: Number(stage.position),
-        }))
-        .sort((a, b) => a.position - b.position);
-
-      // System stages are initialized by the workflow API; reads never POST lists.
-      setError("");
-      setBoards(nextBoards);
-      setTeams(nextTeams);
-      setTasks(nextTasks);
+        created_by: task.created_by == null ? null : Number(task.created_by),
+      })));
       setTasksFetchedAt(fetchedAt);
-      setWorkflow(nextWorkflow);
+    }).catch(err => {
+      if (request === loadRequest.current) setTasksError(err instanceof Error ? err.message : "Unable to load tasks");
+    }).finally(() => {
+      if (request === loadRequest.current) setTasksLoading(false);
+    });
 
-    } catch (err) {
-      if (request === loadRequest.current) {
-        setError(err instanceof Error ? err.message : "Unable to load board data");
-      }
-    } finally {
-      if (request === loadRequest.current) setLoading(false);
-    }
-  }, [canManageBoards]);
+    await Promise.all([layout, taskList]);
+  }, []);
 
   useEffect(() => {
     void Promise.resolve().then(loadData);
@@ -562,7 +547,8 @@ export default function BoardsPage() {
     }
   }
 
-  function chooseTeam(currentTeamId?: number | null) {
+  async function chooseTeam(currentTeamId?: number | null) {
+    const { data: teams } = await api.teams() as { data: Team[] };
     if (teams.length === 0) {
       window.alert("Create a team first from the Teams page.");
       return undefined;
@@ -593,10 +579,9 @@ export default function BoardsPage() {
     if (!name) return;
 
     const description = window.prompt("Board description (optional):")?.trim() || null;
-    const team_id = chooseTeam();
-    if (team_id === undefined) return;
-
     try {
+      const team_id = await chooseTeam();
+      if (team_id === undefined) return;
       setError("");
       const result = (await apiRequest("/boards", {
         method: "POST",
@@ -618,10 +603,9 @@ export default function BoardsPage() {
 
     const description =
       window.prompt("Board description:", board.description ?? "")?.trim() || null;
-    const team_id = chooseTeam(board.team_id);
-    if (team_id === undefined) return;
-
     try {
+      const team_id = await chooseTeam(board.team_id);
+      if (team_id === undefined) return;
       setError("");
       await apiRequest(`/boards/${board.id}`, {
         method: "PATCH",
@@ -713,10 +697,6 @@ export default function BoardsPage() {
     setShowCreate(true);
   }
 
-  if (loading) {
-    return <div className="p-8 text-sm text-slate-500">Loading board...</div>;
-  }
-
   const boardTitle = isCreativeSubBoard && activeCreativeOption
     ? activeCreativeOption.name
     : selectedBoard?.name ?? "Boards";
@@ -731,7 +711,7 @@ export default function BoardsPage() {
   return (
     <div className="theme-page theme-compact-board flex h-[calc(100dvh-3.5rem)] flex-col overflow-hidden p-2.5 md:p-3">
       {moveNotice && <div role="status" className="board-move-notice fixed bottom-5 right-5 z-[110] rounded-xl border px-5 py-3 text-sm shadow-xl">{moveNotice}</div>}
-      <BoardNavPanels handleTaskLinks={false} boards={sectionBoards} selectedBoardId={selectedBoardId} onSelectBoard={selectBoard} boardTasks={tasks} boardTasksFetchedAt={tasksFetchedAt} />
+      <BoardNavPanels handleTaskLinks={false} boards={sectionBoards} selectedBoardId={selectedBoardId} onSelectBoard={selectBoard} boardTasks={tasks} boardTasksFetchedAt={tasksFetchedAt} boardTasksLoading={tasksLoading} />
       <div className="mx-auto flex min-h-0 w-full flex-1 flex-col max-w-none">
         <header className={styles.navigation}>
           <div className={styles.mainRow}>
@@ -908,6 +888,11 @@ export default function BoardsPage() {
           <EmployeeFilter value={assigneeFilter} onChange={setAssigneeFilter} />
         </div>
 
+        {tasksError && boards.length > 0 && (
+          <div role="alert" className="theme-glass mb-3 flex items-center gap-3 rounded-xl border p-3 text-sm text-[var(--theme-text)]">
+            <span>{tasksError}</span><button type="button" onClick={() => void loadData()} className="theme-gold rounded-lg px-3 py-1 font-semibold">Retry</button>
+          </div>
+        )}
         {boards.length === 0 ? (
           <div className="theme-glass rounded-2xl border border-dashed p-6 text-center text-sm text-[var(--theme-muted)]">
             {loading ? <div role="status"><p>Loading your workspace...</p><div aria-hidden="true" className="mt-5 grid grid-cols-3 gap-4">{[1,2,3].map(item => <div key={item} className="h-48 rounded-xl border border-current/15 bg-current/5 motion-safe:animate-pulse" />)}</div></div> : error ? (
@@ -942,7 +927,7 @@ export default function BoardsPage() {
                   >
                     <div className="mb-2 flex items-center gap-2 px-1">
                       <Icon size={16} className="text-slate-600" />
-                      <h2 className="min-w-0 flex-1 truncate text-sm font-semibold text-slate-800">{stage.name} ({stageTasks.length})</h2>
+                      <h2 className="min-w-0 flex-1 truncate text-sm font-semibold text-slate-800">{stage.name}{tasksFetchedAt > 0 ? ` (${stageTasks.length})` : ""}</h2>
                       {!stage.is_system && canManageBoards ? (
                         <div className="flex items-center gap-1">
                           <button type="button" title="Edit list" onClick={() => void editList(stage)} className="rounded-md p-1 text-slate-500 hover:bg-white hover:text-violet-700">
@@ -1016,7 +1001,9 @@ export default function BoardsPage() {
                         </article>
                       ))}
 
-                      {stageTasks.length === 0 ? (
+                      {tasksLoading && tasksFetchedAt === 0 ? (
+                        <div role="status" className="rounded-xl border border-current/15 p-3 text-sm text-[var(--theme-muted)]">Loading tasks…</div>
+                      ) : tasksFetchedAt > 0 && stageTasks.length === 0 ? (
                         <div className="rounded-xl border border-dashed border-[#C9B36C] bg-white p-3 text-center text-xs text-slate-400">
                           No tasks
                         </div>

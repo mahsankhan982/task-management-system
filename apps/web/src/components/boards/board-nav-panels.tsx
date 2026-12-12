@@ -9,6 +9,7 @@ import {
   X,
 } from "lucide-react";
 import { useRouter, useSearchParams } from "next/navigation";
+import dynamic from "next/dynamic";
 import {
   useCallback,
   useEffect,
@@ -16,9 +17,12 @@ import {
   useState,
 } from "react";
 
-import RealTaskModal from "@/components/tasks/real-task-modal";
 import { useRole } from "@/contexts/role-context";
 import { api } from "@/lib/api";
+
+const RealTaskModal = dynamic(() => import("@/components/tasks/real-task-modal"), {
+  loading: () => <div role="status" className="theme-glass fixed right-5 top-20 z-[160] rounded-xl border p-4 text-sm text-[var(--theme-text)]">Opening task…</div>,
+});
 
 type Board = {
   id: number;
@@ -167,6 +171,7 @@ export default function BoardNavPanels({
   handleTaskLinks = true,
   boardTasks,
   boardTasksFetchedAt = 0,
+  boardTasksLoading = false,
 }: {
   boards: Board[];
   selectedBoardId: number | null;
@@ -174,6 +179,7 @@ export default function BoardNavPanels({
   handleTaskLinks?: boolean;
   boardTasks?: readonly Task[];
   boardTasksFetchedAt?: number;
+  boardTasksLoading?: boolean;
 }) {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -229,10 +235,11 @@ export default function BoardNavPanels({
 
   useEffect(() => {
     if (view !== "inbox" && view !== "planner") return;
+    if (boardTasksLoading) return;
     if (Date.now() - boardTasksFetchedAt < BOARD_TASK_FRESHNESS_MS) return;
 
     void Promise.resolve().then(() => loadTasks());
-  }, [view, boardTasksFetchedAt, loadTasks]);
+  }, [view, boardTasksFetchedAt, boardTasksLoading, loadTasks]);
 
   const showingTasks = view === "inbox" || view === "planner";
   const latestTasks = panelTasks && panelTasks.fetchedAt > boardTasksFetchedAt ? panelTasks.data : boardTasks;
@@ -364,7 +371,7 @@ export default function BoardNavPanels({
           </div>
 
           <div className="h-[calc(100vh-7.5rem)] overflow-y-auto p-4 pb-24">
-            {panelLoading ? (
+            {panelLoading || (boardTasksLoading && boardTasksFetchedAt === 0) ? (
               <div className="rounded-xl border bg-slate-50 p-5 text-sm text-slate-500">
                 Loading tasks...
               </div>
