@@ -18,19 +18,12 @@ import {
 
 import RealTaskModal from "@/components/tasks/real-task-modal";
 import { useRole } from "@/contexts/role-context";
-import { apiRequest } from "@/lib/api";
+import { api } from "@/lib/api";
 
 type Board = {
   id: number;
   name: string;
   team_name: string | null;
-};
-
-type Assignee = {
-  id: number;
-  full_name: string;
-  email: string;
-  role: string;
 };
 
 type Task = {
@@ -41,8 +34,10 @@ type Task = {
   due_date: string | null;
   board_name: string;
   stage_name: string;
-  assignees?: Assignee[];
+  assignees?: Array<{ id: number }>;
 };
+
+const BOARD_TASK_FRESHNESS_MS = 10_000;
 
 const priorityClass: Record<Task["priority"], string> = {
   Critical: "border-red-200 bg-red-50 text-red-700",
@@ -170,20 +165,24 @@ export default function BoardNavPanels({
   selectedBoardId,
   onSelectBoard,
   handleTaskLinks = true,
+  boardTasks,
+  boardTasksFetchedAt = 0,
 }: {
   boards: Board[];
   selectedBoardId: number | null;
   onSelectBoard: (id: number) => void;
   handleTaskLinks?: boolean;
+  boardTasks?: readonly Task[];
+  boardTasksFetchedAt?: number;
 }) {
   const router = useRouter();
   const searchParams = useSearchParams();
   const { user } = useRole();
 
   const [query, setQuery] = useState("");
-  const [tasks, setTasks] = useState<Task[]>([]);
+  const [panelTasks, setPanelTasks] = useState<{ data: Task[]; fetchedAt: number } | null>(null);
   const [panelLoading, setPanelLoading] = useState(false);
-  const [panelError, setPanelError] = useState("");
+  const [panelError, setPanelError] = useState<{ message: string; fetchedAt: number } | null>(null);
   const [selectedTaskId, setSelectedTaskId] = useState<number | null>(null);
 
   const view = searchParams.get("view") ?? "board";
@@ -210,20 +209,19 @@ export default function BoardNavPanels({
   }, [boards, query]);
 
   const loadTasks = useCallback(async () => {
+    const fetchedAt = Date.now();
     try {
       setPanelLoading(true);
-      setPanelError("");
+      setPanelError(null);
 
-      const response = await apiRequest<{
+      const response = await api.tasks() as {
         success: boolean;
         data: Task[];
-      }>("/tasks");
+      };
 
-      setTasks(response.data ?? []);
+      setPanelTasks(current => current && current.fetchedAt > fetchedAt ? current : { data: response.data ?? [], fetchedAt });
     } catch (err) {
-      setPanelError(
-        err instanceof Error ? err.message : "Unable to load task data",
-      );
+      setPanelError({ message: err instanceof Error ? err.message : "Unable to load task data", fetchedAt });
     } finally {
       setPanelLoading(false);
     }
@@ -231,13 +229,18 @@ export default function BoardNavPanels({
 
   useEffect(() => {
     if (view !== "inbox" && view !== "planner") return;
+    if (Date.now() - boardTasksFetchedAt < BOARD_TASK_FRESHNESS_MS) return;
 
     void Promise.resolve().then(() => loadTasks());
-  }, [view, loadTasks]);
+  }, [view, boardTasksFetchedAt, loadTasks]);
+
+  const showingTasks = view === "inbox" || view === "planner";
+  const latestTasks = panelTasks && panelTasks.fetchedAt > boardTasksFetchedAt ? panelTasks.data : boardTasks;
+  const tasks = showingTasks ? latestTasks : undefined;
 
   const myTasks = useMemo(
     () =>
-      tasks
+      (tasks ?? [])
         .filter((task) =>
           (task.assignees ?? []).some(
             (assignee) => Number(assignee.id) === Number(user.id),
@@ -365,9 +368,9 @@ export default function BoardNavPanels({
               <div className="rounded-xl border bg-slate-50 p-5 text-sm text-slate-500">
                 Loading tasks...
               </div>
-            ) : panelError ? (
+            ) : panelError && panelError.fetchedAt > boardTasksFetchedAt ? (
               <div className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">
-                {panelError}
+                {panelError.message}
               </div>
             ) : view === "planner" ? (
               <>

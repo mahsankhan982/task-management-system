@@ -212,8 +212,10 @@ export default function BoardsPage() {
   }
 
   const loadRequest = useRef(0);
+  const [tasksFetchedAt, setTasksFetchedAt] = useState(0);
   const loadData = useCallback(async () => {
     const request = ++loadRequest.current;
+    const fetchedAt = Date.now();
     try {
       const [boardsResponse, tasksResponse, workflowResponse, teamsResponse] = (await Promise.all([
         api.boards(),
@@ -267,6 +269,7 @@ export default function BoardsPage() {
       setBoards(nextBoards);
       setTeams(nextTeams);
       setTasks(nextTasks);
+      setTasksFetchedAt(fetchedAt);
       setWorkflow(nextWorkflow);
 
     } catch (err) {
@@ -728,7 +731,7 @@ export default function BoardsPage() {
   return (
     <div className="theme-page theme-compact-board flex h-[calc(100dvh-3.5rem)] flex-col overflow-hidden p-2.5 md:p-3">
       {moveNotice && <div role="status" className="board-move-notice fixed bottom-5 right-5 z-[110] rounded-xl border px-5 py-3 text-sm shadow-xl">{moveNotice}</div>}
-      <BoardNavPanels handleTaskLinks={false} boards={sectionBoards} selectedBoardId={selectedBoardId} onSelectBoard={selectBoard} />
+      <BoardNavPanels handleTaskLinks={false} boards={sectionBoards} selectedBoardId={selectedBoardId} onSelectBoard={selectBoard} boardTasks={tasks} boardTasksFetchedAt={tasksFetchedAt} />
       <div className="mx-auto flex min-h-0 w-full flex-1 flex-col max-w-none">
         <header className={styles.navigation}>
           <div className={styles.mainRow}>

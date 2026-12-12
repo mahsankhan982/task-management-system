@@ -13,6 +13,7 @@ import {
   Plus,
   Trash2,
   UserPlus,
+  Users,
   Waypoints,
   X,
 } from "lucide-react";
@@ -74,7 +75,8 @@ const workspaces = [
 ];
 
 export default function DashboardPage() {
-  const { role } = useRole();
+  const { role, user } = useRole();
+  const canManageEmployees = user.role === "Manager" || user.role === "Admin";
   const canJoinEmployee = role === "Manager" || role === "Team Lead";
   const canManageBoards = ["Manager", "Admin", "Coordinator", "Team Lead"].includes(role);
 
@@ -290,6 +292,11 @@ export default function DashboardPage() {
         </div>
 
         <div className="flex flex-wrap gap-3">
+        {canManageEmployees ? (
+          <Link href="/dashboard/teams" className="theme-gold inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-white px-5 text-sm font-semibold text-[#161f45] shadow-sm transition hover:-translate-y-0.5 hover:bg-amber-50 hover:shadow-lg">
+            <Users size={18} /> Manage Employees
+          </Link>
+        ) : null}
         {canManageBoards ? (
           <button type="button" onClick={() => void createBoard()} className="theme-gold inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-white px-5 text-sm font-semibold text-[#161f45] shadow-sm transition hover:-translate-y-0.5 hover:bg-amber-50 hover:shadow-lg">
             <Plus size={18} /> Add New Board
