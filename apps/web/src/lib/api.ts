@@ -49,7 +49,10 @@ export async function apiRequest<T>(
     cache: "no-store",
   });
 
-  const data = await response.json().catch(() => ({}));
+  const data = await response.json().catch(() => {
+    options.signal?.throwIfAborted();
+    return {};
+  });
 
   if (!response.ok) {
     throw new Error(data?.message || `Request failed with status ${response.status}`);
@@ -82,6 +85,10 @@ export async function apiBlobRequest(path: string): Promise<Blob> {
   return response.blob();
 }
 
+function workspaceRead(path: string) {
+  return apiRequest(path, { signal: AbortSignal.timeout(20000) });
+}
+
 export const api = {
   login: (email: string, password: string) =>
     apiRequest("/auth/login", {
@@ -107,12 +114,12 @@ export const api = {
       body: JSON.stringify({ reset_token, new_password }),
     }),
 
-  me: () => apiRequest("/auth/profile"),
-  teams: () => apiRequest("/teams"),
-  users: () => apiRequest("/users"),
-  boards: () => apiRequest("/boards"),
-  tasks: () => apiRequest("/tasks"),
-  workflow: () => apiRequest("/workflow"),
+  me: () => workspaceRead("/auth/profile"),
+  teams: () => workspaceRead("/teams"),
+  users: () => workspaceRead("/users"),
+  boards: () => workspaceRead("/boards"),
+  tasks: () => workspaceRead("/tasks"),
+  workflow: () => workspaceRead("/workflow"),
   labels: () => apiRequest("/labels"),
   activity: () => apiRequest("/activity"),
 };

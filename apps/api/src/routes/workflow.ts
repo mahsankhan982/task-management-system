@@ -23,7 +23,8 @@ async function ensureArchiveSupport() {
       await db.query(
         `UPDATE workflow_stages
          SET is_system=TRUE
-         WHERE LOWER(TRIM(name)) IN ('to do','in progress','waiting for review','review','waiting for lead','for posting','completed')`
+         WHERE is_system IS DISTINCT FROM TRUE
+           AND LOWER(TRIM(name)) IN ('to do','in progress','waiting for review','review','waiting for lead','for posting','completed')`
       );
       await db.query(
         "CREATE INDEX IF NOT EXISTS idx_workflow_stages_active_board ON workflow_stages (board_id, position) WHERE is_archived = FALSE"
@@ -33,7 +34,21 @@ async function ensureArchiveSupport() {
         await client.query("BEGIN");
         // Stable lock order serializes concurrent clients without shifting positions.
         const boards = await client.query("SELECT id FROM boards ORDER BY id FOR UPDATE");
-        for (const board of boards.rows) await ensureForPosting(client, Number(board.id));
+        const pending = await client.query(
+          `SELECT b.id FROM boards b
+           LEFT JOIN LATERAL (
+             SELECT name, is_system, is_archived FROM workflow_stages
+             WHERE board_id = b.id AND LOWER(TRIM(name)) = 'for posting'
+             ORDER BY id LIMIT 1
+           ) stage ON TRUE
+           WHERE b.id = ANY($1::bigint[])
+             AND (stage.name IS DISTINCT FROM 'For Posting'
+               OR stage.is_system IS DISTINCT FROM TRUE
+               OR stage.is_archived IS DISTINCT FROM FALSE)
+           ORDER BY b.id`,
+          [boards.rows.map(board => board.id)],
+        );
+        for (const board of pending.rows) await ensureForPosting(client, Number(board.id));
         await client.query("COMMIT");
       } catch (error) {
         await client.query("ROLLBACK");

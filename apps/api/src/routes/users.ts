@@ -1,6 +1,7 @@
 import { Router } from "express";
 import bcrypt from "bcryptjs";
 import { db } from "../db/pool";
+import { requireManagerWrites } from "../middleware/auth";
 
 const router = Router();
 
@@ -18,7 +19,7 @@ router.get("/", async (_req, res) => {
   }
 });
 
-router.post("/", async (req, res) => {
+router.post("/", requireManagerWrites, async (req, res) => {
   try {
     const { full_name, email, password, role, team_id } = req.body;
 
@@ -57,7 +58,20 @@ router.post("/", async (req, res) => {
 });
 
 
-router.patch("/:id", async (req, res) => {
+router.patch("/:id", (req, res, next) => {
+  const body = req.body ?? {};
+  if (Object.prototype.hasOwnProperty.call(body, "is_active")) {
+    const role = req.user?.role;
+    if (role !== "Manager" && role !== "Admin") {
+      return res.status(403).json({ success: false, message: "Only Managers and Admins can change employee status" });
+    }
+    if (typeof body.is_active !== "boolean") {
+      return res.status(400).json({ success: false, message: "Employee status must be a boolean" });
+    }
+    if (Object.keys(body).length === 1) return next();
+  }
+  return requireManagerWrites(req, res, next);
+}, async (req, res) => {
   try {
     const { full_name, email, password, role, team_id, is_active } = req.body;
 
@@ -121,7 +135,7 @@ router.patch("/:id", async (req, res) => {
   }
 });
 
-router.delete("/:id", async (req, res) => {
+router.delete("/:id", requireManagerWrites, async (req, res) => {
   try {
     if (String(req.user!.id) === String(req.params.id)) {
       return res.status(400).json({ success: false, message: "You cannot delete your own account" });

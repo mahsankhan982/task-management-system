@@ -95,6 +95,7 @@ export default function DashboardPage() {
     return () => document.removeEventListener('pointerdown', closeOutside);
   }, [creativeOpen]);
   const [showJoin, setShowJoin] = useState(false);
+  const [loadingTeams, setLoadingTeams] = useState(false);
   const [joining, setJoining] = useState(false);
   const [joinError, setJoinError] = useState("");
   const [joinSuccess, setJoinSuccess] = useState("");
@@ -121,35 +122,36 @@ export default function DashboardPage() {
     });
   }, []);
 
-  useEffect(() => {
-    if (!canJoinEmployee && !canManageBoards) return;
-
-    void Promise.resolve().then(async () => {
-      try {
-        const response = (await api.teams()) as {
-          success: boolean;
-          data: Team[];
-        };
-        setTeams(response.data ?? []);
-      } catch {
-        setTeams([]);
-      }
-    });
-  }, [canJoinEmployee, canManageBoards]);
+  async function openJoin() {
+    setJoinError("");
+    setJoinSuccess("");
+    setShowJoin(true);
+    setLoadingTeams(true);
+    try {
+      const { data } = await api.teams() as { data: Team[] };
+      setTeams(data ?? []);
+    } catch (error) {
+      setTeams([]);
+      setJoinError(error instanceof Error ? error.message : "Unable to load teams");
+    } finally {
+      setLoadingTeams(false);
+    }
+  }
 
   async function createBoard() {
     if (!canManageBoards) return;
     const name = window.prompt("Board name:")?.trim();
     if (!name) return;
     const description = window.prompt("Board description (optional):")?.trim() || null;
-    const teamChoices = teams.map((team) => `${team.id}: ${team.name}`).join("\n");
-    const teamInput = window.prompt(`Enter Team ID (optional):\n\n${teamChoices}`, "")?.trim();
-    const team_id = teamInput ? Number(teamInput) : null;
-    if (teamInput && (!Number.isInteger(team_id) || !teams.some((team) => Number(team.id) === team_id))) {
-      window.alert("Invalid Team ID");
-      return;
-    }
     try {
+      const { data: availableTeams } = await api.teams() as { data: Team[] };
+      const teamChoices = availableTeams.map((team) => `${team.id}: ${team.name}`).join("\n");
+      const teamInput = window.prompt(`Enter Team ID (optional):\n\n${teamChoices}`, "")?.trim();
+      const team_id = teamInput ? Number(teamInput) : null;
+      if (teamInput && (!Number.isInteger(team_id) || !availableTeams.some((team) => Number(team.id) === team_id))) {
+        window.alert("Invalid Team ID");
+        return;
+      }
       const response = (await apiRequest("/boards", {
         method: "POST",
         body: JSON.stringify({ name, description, team_id }),
@@ -189,7 +191,7 @@ export default function DashboardPage() {
   async function joinEmployee(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const formElement = event.currentTarget;
-    if (!canJoinEmployee || joining) return;
+    if (!canJoinEmployee || joining || loadingTeams) return;
 
     const form = new FormData(event.currentTarget);
 
@@ -296,11 +298,7 @@ export default function DashboardPage() {
         {canJoinEmployee ? (
           <button
             type="button"
-            onClick={() => {
-              setJoinError("");
-              setJoinSuccess("");
-              setShowJoin(true);
-            }}
+            onClick={() => void openJoin()}
             className="theme-gold inline-flex h-11 items-center justify-center gap-2 rounded-xl border border-white/40 bg-white/10 px-5 text-sm font-semibold text-[var(--theme-text)] shadow-sm backdrop-blur transition hover:-translate-y-0.5 hover:bg-white/20 hover:shadow-lg"
           >
             <UserPlus size={18} />
@@ -532,7 +530,7 @@ export default function DashboardPage() {
                     defaultValue=""
                     className="mt-2 h-11 w-full rounded-xl border bg-white px-3 text-sm font-normal outline-none focus:border-violet-500"
                   >
-                    <option value="">No team</option>
+                    <option value="">{loadingTeams ? "Loading teams…" : "No team"}</option>
                     {teams.map((team) => (
                       <option key={String(team.id)} value={String(team.id)}>
                         {team.name}
@@ -553,7 +551,7 @@ export default function DashboardPage() {
 
                 <button
                   type="submit"
-                  disabled={joining}
+                  disabled={joining || loadingTeams}
                   className="inline-flex h-10 items-center gap-2 rounded-xl bg-violet-700 px-5 text-sm font-semibold text-white disabled:opacity-60"
                 >
                   <UserPlus size={16} />

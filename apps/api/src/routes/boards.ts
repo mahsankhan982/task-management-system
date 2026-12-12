@@ -28,7 +28,8 @@ async function ensureBoardManagementSupport() {
       await db.query(
         `UPDATE boards
          SET is_system=TRUE
-         WHERE LOWER(TRIM(name)) IN ('creative','creative board','website','website board','digital','digital board','qa','qa board')`
+         WHERE is_system IS DISTINCT FROM TRUE
+           AND LOWER(TRIM(name)) IN ('creative','creative board','website','website board','digital','digital board','qa','qa board')`
       );
       await db.query(
         "ALTER TABLE workflow_stages ADD COLUMN IF NOT EXISTS created_by BIGINT"

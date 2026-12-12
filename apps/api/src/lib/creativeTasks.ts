@@ -13,12 +13,27 @@ export async function creativeContexts(client: QueryClient, boardIds: Array<numb
   const ids=[...new Set(boardIds.map(Number).filter(id=>Number.isSafeInteger(id)&&id>0))];
   const contexts=new Map<number,{stages:Stage[];rootId:number}>();
   if(!ids.length)return contexts;
-  const boards=await client.query(`SELECT b.id,b.parent_board_id,b.name,parent.name AS parent_name
-    FROM boards b LEFT JOIN boards parent ON parent.id=b.parent_board_id WHERE b.id=ANY($1::bigint[])`,[ids]);
-  const creative=boards.rows.filter(board=>creativeNames.has(String(board.name).trim().toLowerCase()) || creativeNames.has(String(board.parent_name).trim().toLowerCase()));
-  if(!creative.length)return contexts;
-  const stages=await client.query('SELECT id,board_id,name,is_system,is_archived FROM workflow_stages WHERE board_id=ANY($1::bigint[])',[creative.map(board=>board.id)]);
-  for(const board of creative)contexts.set(Number(board.id),{rootId:Number(board.parent_board_id??board.id),stages:stages.rows.filter(stage=>Number(stage.board_id)===Number(board.id))});
+  const result = await client.query<{
+    board_id: string;
+    root_id: string;
+    stage: Stage | null;
+  }>(`SELECT b.id AS board_id, COALESCE(b.parent_board_id, b.id) AS root_id,
+      CASE WHEN w.id IS NOT NULL THEN json_build_object(
+        'id', w.id::text, 'board_id', w.board_id::text, 'name', w.name,
+        'is_system', w.is_system, 'is_archived', w.is_archived
+      ) END AS stage
+    FROM boards b
+    LEFT JOIN boards parent ON parent.id = b.parent_board_id
+    LEFT JOIN workflow_stages w ON w.board_id = b.id
+    WHERE b.id = ANY($1::bigint[])
+      AND (LOWER(BTRIM(b.name)) = ANY($2::text[]) OR LOWER(BTRIM(parent.name)) = ANY($2::text[]))`,
+  [ids, [...creativeNames]]);
+  for (const row of result.rows) {
+    const boardId = Number(row.board_id);
+    const context = contexts.get(boardId) ?? { rootId: Number(row.root_id), stages: [] };
+    if (row.stage) context.stages.push(row.stage);
+    contexts.set(boardId, context);
+  }
   return contexts;
 }
 

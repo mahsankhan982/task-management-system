@@ -61,7 +61,7 @@ app.use(requireAuth);
 app.use(preventTeamMemberWrites);
 
 app.use("/api/teams", requireManagerWrites, teamsRouter);
-app.use("/api/users", requireManagerWrites, usersRouter);
+app.use("/api/users", usersRouter);
 app.use("/api/boards", boardsRouter);
 app.use("/api/tasks", tasksRouter);
 app.use("/api/comments", commentsRouter);
