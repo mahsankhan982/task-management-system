@@ -1,5 +1,6 @@
 const API_URL = "/api";
 const TOKEN_KEY = "task_management_token";
+const metadataReads = new Map<string, { token: string; request: Promise<unknown>; expires: number }>();
 
 export function profileImageUrl(path: string) {
   if (!path) return "";
@@ -21,11 +22,13 @@ export function getAuthToken() {
 export function setAuthToken(token: string) {
   if (typeof window === "undefined") return;
   localStorage.setItem(TOKEN_KEY, token);
+  metadataReads.clear();
 }
 
 export function clearAuthToken() {
   if (typeof window === "undefined") return;
   localStorage.removeItem(TOKEN_KEY);
+  metadataReads.clear();
 }
 
 export async function apiRequest<T>(
@@ -34,6 +37,9 @@ export async function apiRequest<T>(
 ): Promise<T> {
   const headers = new Headers(options.headers);
   const token = getAuthToken();
+  const changesMetadata = !["GET", "HEAD"].includes((options.method ?? "GET").toUpperCase())
+    && /^\/(boards|workflow)(\/|\?|$)/.test(path);
+  if (changesMetadata) metadataReads.clear();
 
   if (options.body && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
@@ -57,6 +63,8 @@ export async function apiRequest<T>(
   if (!response.ok) {
     throw new Error(data?.message || `Request failed with status ${response.status}`);
   }
+
+  if (changesMetadata) metadataReads.clear();
 
   return data as T;
 }
@@ -89,6 +97,26 @@ function workspaceRead(path: string) {
   return apiRequest(path, { signal: AbortSignal.timeout(20000) });
 }
 
+// Share just the board metadata from a recent dashboard visit. Task reads stay fresh.
+function readMetadata(path: string, reuse = false) {
+  const token = getAuthToken();
+  const previous = metadataReads.get(path);
+  if (reuse && token && previous?.token === token && Date.now() < previous.expires) {
+    return previous.request;
+  }
+  const request = workspaceRead(path);
+  if (!token) return request;
+
+  const entry = { token, request, expires: Infinity };
+  metadataReads.set(path, entry);
+  void request.then(() => {
+    entry.expires = Date.now() + 10_000;
+  }, () => {
+    if (metadataReads.get(path) === entry) metadataReads.delete(path);
+  });
+  return request;
+}
+
 export const api = {
   login: (email: string, password: string) =>
     apiRequest("/auth/login", {
@@ -117,9 +145,9 @@ export const api = {
   me: () => workspaceRead("/auth/profile"),
   teams: () => workspaceRead("/teams"),
   users: () => workspaceRead("/users"),
-  boards: () => workspaceRead("/boards"),
+  boards: (reuse?: boolean) => readMetadata("/boards", reuse),
   tasks: () => workspaceRead("/tasks"),
-  workflow: () => workspaceRead("/workflow"),
+  workflow: (reuse?: boolean) => readMetadata("/workflow", reuse),
   labels: () => apiRequest("/labels"),
   activity: () => apiRequest("/activity"),
 };
